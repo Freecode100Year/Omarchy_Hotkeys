@@ -20,7 +20,7 @@
 # a folder Omarchy loads after its own bindings, so no Omarchy or ~/.config/hypr file is edited.
 set -uo pipefail
 
-VERSION=1.4.1
+VERSION=1.5.0
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 APP_DIR="$(dirname "$(dirname "$SELF")")"
 CONFIG_DIR="$HOME/.config/omarchy-hotkeys"
@@ -33,6 +33,9 @@ OMARCHY="${OMARCHY_PATH:-/usr/share/omarchy}"
 have() { command -v "$1" >/dev/null 2>&1; }
 
 # ------------------------------------------------------------------ language --
+# Ensure Omarchy's own bin directory is reachable even in minimal shells.
+[[ -d $OMARCHY/bin && :$PATH: != *":$OMARCHY/bin:"* ]] && PATH="$OMARCHY/bin:$PATH"
+
 # Omarchy's own language choice first (Setup > Region > Language), then LANG.
 lang_code() {
   local code=""
@@ -77,23 +80,52 @@ reload_hypr() {
 }
 
 # -------------------------------------------------------------- key chords --
-# normalize "super+alt + t" -> "SUPER + ALT + T"; fails on anything that isn't a chord.
+# Canonicalize key name while preserving xkbcommon case where Hyprland requires it.
+canonical_key() {
+  local raw="$1"
+  if [[ $raw =~ ^(code|mouse):[0-9]+$ ]]; then
+    printf '%s' "${raw,,}"
+  elif [[ $raw =~ ^mouse_(up|down|left|right)$ ]]; then
+    printf '%s' "${raw,,}"
+  elif [[ ${raw,,} =~ ^(comma|period|minus|equal|slash|semicolon|apostrophe|bracketleft|bracketright|backslash|grave)$ ]]; then
+    # xkbcommon requires lowercase names for punctuation keysyms (e.g. "comma", not "COMMA").
+    printf '%s' "${raw,,}"
+  elif [[ ${raw^^} =~ ^XF86(.+)$ ]]; then
+    printf 'XF86%s' "${raw:4}"
+  elif [[ ${raw,,} =~ ^(home|end|page_up|page_down|backspace)$ ]]; then
+    case ${raw,,} in
+      home) printf 'Home' ;;
+      end) printf 'End' ;;
+      page_up) printf 'Page_Up' ;;
+      page_down) printf 'Page_Down' ;;
+      backspace) printf 'BACKSPACE' ;;
+    esac
+  else
+    printf '%s' "${raw^^}"
+  fi
+}
+
+# Normalize "super+alt + t" or Omarchy 4.6 "SUPER SHIFT + RETURN" -> "SUPER + SHIFT + RETURN".
 normalize_keys() {
-  local raw="$1" part out=() key="" n=0
+  local raw="$1" part seg out=() key="" tokens=()
   [[ $raw =~ ^[A-Za-z0-9_:+\ ]+$ ]] || return 1
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  [[ -n $raw ]] || return 1
   IFS='+' read -r -a parts <<<"$raw"
   for part in "${parts[@]}"; do
-    part="${part// /}"
-    [[ -n $part ]] || return 1
-    n=$((n + 1))
+    for seg in $part; do
+      [[ -n $seg ]] && tokens+=("$seg")
+    done
+  done
+  ((${#tokens[@]} > 1)) && [[ $raw != *+* ]] && return 1
+  for part in "${tokens[@]}"; do
     case ${part^^} in
       SUPER | SHIFT | ALT | CTRL) out+=("${part^^}") ;;
       CONTROL) out+=(CTRL) ;;
       *)
         [[ -z $key ]] || return 1
-        if [[ $part =~ ^(code|mouse):[0-9]+$ || $part =~ ^mouse_(up|down|left|right)$ ]]; then key="$part"
-        elif ((${#part} == 1)); then key="${part^^}"
-        else key="${part^^}"; fi
+        key="$(canonical_key "$part")"
         ;;
     esac
   done
@@ -117,12 +149,21 @@ modmask_of() {
 
 # What a chord currently does on this desktop (from Hyprland), or nothing.
 current_action() {
-  local keys="$1" mask key
+  local keys="$1" mask key kc=0
   have hyprctl || return 0
   mask="$(modmask_of "$keys")"
   key="${keys##* + }"
-  hyprctl binds -j 2>/dev/null | jq -r --argjson m "$mask" --arg k "$key" '
-    [.[] | select(.modmask == $m and ((.key // "") | ascii_upcase) == ($k | ascii_upcase))]
+  if [[ $key =~ ^code:([0-9]+)$ ]]; then
+    kc="${BASH_REMATCH[1]}"
+  else
+    case ${key^^} in
+      1) kc=10 ;; 2) kc=11 ;; 3) kc=12 ;; 4) kc=13 ;; 5) kc=14 ;;
+      6) kc=15 ;; 7) kc=16 ;; 8) kc=17 ;; 9) kc=18 ;; 0) kc=19 ;;
+      MINUS) kc=20 ;; EQUAL) kc=21 ;; GRAVE) kc=49 ;;
+    esac
+  fi
+  hyprctl binds -j 2>/dev/null | jq -r --argjson m "$mask" --arg k "$key" --argjson kc "$kc" '
+    [.[] | select(.modmask == $m and (((.key // "") | ascii_upcase) == ($k | ascii_upcase) or ($kc > 0 and (.keycode // 0) == $kc)))]
     | first | if . then (.description // "") as $d | if $d != "" then $d else ((.dispatcher // "") + " " + (.arg // "")) end else empty end' 2>/dev/null
 }
 
@@ -290,11 +331,19 @@ official_chapter() {
   done
 }
 
+official_url() {
+  local locales="$OMARCHY/default/i18n/locales.json" site=""
+  if [[ -f $locales ]]; then
+    site="$(jq -r --arg c "$LANG_CODE" --arg b "${LANG_CODE%%-*}" '(.[$c].site // .[$b].site // .en.site) // empty' "$locales" 2>/dev/null)"
+  fi
+  printf '%s' "${site:-https://omarchy.org/}manual/"
+}
+
 cmd_manual() {
   local open=1
   [[ ${1:-} == --no-open ]] && open=0
   mkdir -p "$OUT_DIR"
-  local html="$OUT_DIR/manual-$LANG_CODE.html" all custom official text data
+  local html="$OUT_DIR/manual-$LANG_CODE.html" all custom official official_link text data
   # Every live binding, descriptions already in the system language (Omarchy's catalogs).
   all="$( (have omarchy-menu-keybindings && omarchy-menu-keybindings --print 2>/dev/null) |
     jq -R -s '[split("\n")[] | select(contains(" → ")) | split(" → ") as $p
@@ -302,12 +351,25 @@ cmd_manual() {
   [[ -n $all ]] || all='[]'
   custom="$(entries | jq -R -s '[split("\n")[] | select(length > 0) | split("\t")
       | {keys: .[0], action: (if .[2] == "disable" then "" else .[1] end), off: (.[2] == "disable")}]')"
-  # Disabled rows show what they used to do, struck through.
-  custom="$(jq --argjson all "$all" '[.[] | .keys as $k | if .off then .action = ((($all | map(select(.keys == $k)) | .[0].action)) // "") else . end]' <<<"$custom")"
+  # Disabled rows show what they used to do, struck through (normalize chord syntax across Omarchy versions).
+  custom="$(jq --argjson all "$all" '
+    def norm:
+      ascii_upcase | gsub("^\\s+|\\s+$"; "")
+      | split("+") | map(gsub("^\\s+|\\s+$"; "") | split(" ") | map(select(length > 0))) | add
+      | if length == 0 then "" else
+          (.[:-1] | map(if . == "CONTROL" then "CTRL" else . end)) as $mods
+          | (.[-1]) as $k
+          | (["SUPER","CTRL","SHIFT","ALT"] | map(select(. as $m | $mods | index($m)))) + [$k]
+          | join(" + ")
+        end;
+    [.[] | (.keys | norm) as $nk
+        | if .off then .action = ((($all | map(select(.keys | split(" / ") | map(norm) | index($nk) != null)) | .[0].action)) // "") else . end]
+  ' <<<"$custom")"
   official="$(official_chapter | jq -R -s '.')"
+  official_link="$(official_url)"
   text="$(jq -s '.[0] * .[1]' "$APP_DIR/i18n/en.json" "$CATALOG")"
-  data="$(jq -cn --argjson all "$all" --argjson custom "$custom" --argjson official "$official" --argjson text "$text" \
-    '{all: $all, custom: $custom, official: (if $official == "" then null else $official end), text: $text}' | sed 's#</#<\\/#g')"
+  data="$(jq -cn --argjson all "$all" --argjson custom "$custom" --argjson official "$official" --arg officialUrl "$official_link" --argjson text "$text" \
+    '{all: $all, custom: $custom, official: (if $official == "" then null else $official end), officialUrl: $officialUrl, text: $text}' | sed 's#</#<\\/#g')"
   local count
   count="$(jq length <<<"$all")"
   local stamp
@@ -423,7 +485,10 @@ PLANES=("SUPER + SHIFT:65:plane.superShift" "SUPER + CTRL + ALT:76:plane.superCt
 # Keys nobody uses yet with these modifiers (Hyprland's binds plus your own file).
 free_keys() {
   local mods="$1" mask="$2" used k d c
-  used="$( (hyprctl binds -j 2>/dev/null || echo '[]') | jq -r --argjson m "$mask" '.[] | select(.modmask == $m) | (.key // "") | ascii_upcase')"
+  used="$( (hyprctl binds -j 2>/dev/null || echo '[]') | jq -r --argjson m "$mask" '
+    {"10":"1","11":"2","12":"3","13":"4","14":"5","15":"6","16":"7","17":"8","18":"9","19":"0","20":"MINUS","21":"EQUAL","49":"GRAVE"} as $kc
+    | .[] | select(.modmask == $m)
+    | (if (.key // "") != "" then (.key | ascii_upcase) else ($kc[(.keycode // 0 | tostring)] // empty) end)')"
   while IFS=$'\t' read -r k d c; do
     k="$(normalize_keys "$k" 2>/dev/null)" || continue
     [[ ${k% + *} == "$mods" ]] && used+=$'\n'"${k##* + }"
@@ -667,10 +732,18 @@ cmd_menu() {
         cmd_remove "${pick%%   *}" || true
         ;;
       "$(t menuDisable)")
-        local live pick
+        local live pick chords chord
         live="$( (have omarchy-menu-keybindings && omarchy-menu-keybindings --print 2>/dev/null) | grep ' → ')"
         pick="$(gum filter --header "$(t pickDisable)" <<<"$live")" || continue
-        cmd_disable "$(sed 's/ *→.*//' <<<"$pick")" || true
+        chords="$(sed 's/ *→.*//' <<<"$pick")"
+        if [[ $chords == *" / "* ]]; then
+          chord="$(sed 's/ \/ /\n/g' <<<"$chords" | gum choose --header "$(t pickDisable)")" || continue
+        else
+          chord="$chords"
+        fi
+        # Map display aliases used by omarchy-menu-keybindings --print back to Hyprland keys.
+        if [[ $chord == *" + ~" ]]; then chord="${chord% + \~} + code:49"; fi
+        cmd_disable "$chord" || true
         ;;
       "$(t menuList)") cmd_list; gum input --placeholder "↵" >/dev/null || true ;;
       "$(t menuDoctor)") cmd_doctor; gum input --placeholder "↵" >/dev/null || true ;;

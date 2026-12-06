@@ -9,9 +9,19 @@ SRC="${OMARCHY_SRC:-/root/work/ref/omarchy}"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home" XDG_STATE_HOME="$T/home/.local/state" XDG_DATA_HOME="$T/home/.local/share" OMARCHY_PATH="$T/omarchy"
-mkdir -p "$HOME" "$T/bin" "$OMARCHY_PATH/manual"
-for l in zh-CN ja; do [[ -d $SRC/manual/$l ]] && mkdir -p "$OMARCHY_PATH/manual/$l" && cp "$SRC/manual/$l"/*hotkeys*.md "$OMARCHY_PATH/manual/$l/"; done
-cp "$SRC/manual"/*hotkeys*.md "$OMARCHY_PATH/manual/"
+mkdir -p "$HOME" "$T/bin" "$OMARCHY_PATH/manual" "$OMARCHY_PATH/default/i18n"
+if [[ -r $SRC/manual/hotkeys.md ]]; then
+  for l in zh-CN ja; do [[ -d $SRC/manual/$l ]] && mkdir -p "$OMARCHY_PATH/manual/$l" && cp "$SRC/manual/$l"/*hotkeys*.md "$OMARCHY_PATH/manual/$l/"; done
+  cp "$SRC/manual"/*hotkeys*.md "$OMARCHY_PATH/manual/"
+else
+  mkdir -p "$OMARCHY_PATH/manual/zh-CN" "$OMARCHY_PATH/manual/ja"
+  printf '# Hotkeys\n\nPlanes: Super + Shift.\n' >"$OMARCHY_PATH/manual/hotkeys.md"
+  printf '# 快捷键\n\n平面：Super + Shift。\n' >"$OMARCHY_PATH/manual/zh-CN/hotkeys.md"
+  printf '# ショートカット\n\nキー：Super + Shift。\n' >"$OMARCHY_PATH/manual/ja/hotkeys.md"
+fi
+cat >"$OMARCHY_PATH/default/i18n/locales.json" <<'JSON'
+{"en":{"site":"https://omarchy.org/"},"zh-CN":{"site":"https://zh.omarchy.org/"},"ja":{"site":"https://omarchy.jp/"}}
+JSON
 fails=0
 S="$T/st"
 mkdir -p "$S"
@@ -19,8 +29,8 @@ echo zh-CN >"$S/lang"
 
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"$T/bin/$1"; chmod +x "$T/bin/$1"; }
 stub omarchy-language "case \${1:-} in locale) echo C ;; *) cat $S/lang ;; esac"
-stub omarchy-menu-keybindings 'printf "%s\n" "SUPER + SPACE        → Omarchy 菜单" "SUPER + SHIFT + B    → 浏览器" "SUPER + CTRL + A     → 音频" "SUPER + CTRL + ALT + T → 显示时间" "SUPER + W            → 关闭窗口"'
-stub hyprctl 'case $1 in eval) echo "$2" >"'"$S"'/eval.lua"; [[ -f "'"$S"'/rec-ok" ]] || { echo "no lua"; exit 1; } ;; dispatch) echo "$2" >>"'"$S"'/dispatch.log" ;; binds) echo "[{\"modmask\":65,\"key\":\"B\",\"description\":\"浏览器\",\"dispatcher\":\"exec\",\"arg\":\"\"},{\"modmask\":64,\"key\":\"W\",\"description\":\"关闭窗口\",\"dispatcher\":\"killactive\",\"arg\":\"\"}]" ;; esac'
+stub omarchy-menu-keybindings 'printf "%s\n" "SUPER + SPACE        → Omarchy 菜单" "SUPER SHIFT + RETURN → 浏览器" "SUPER SHIFT + B      → 浏览器" "SUPER CTRL + A       → 音频" "SUPER CTRL ALT + T   → 显示时间" "SUPER + W / SUPER + Q → 关闭窗口"'
+stub hyprctl 'case $1 in eval) echo "$2" >"'"$S"'/eval.lua"; [[ -f "'"$S"'/rec-ok" ]] || { echo "no lua"; exit 1; } ;; dispatch) echo "$2" >>"'"$S"'/dispatch.log" ;; binds) echo "[{\"modmask\":65,\"key\":\"B\",\"description\":\"浏览器\",\"dispatcher\":\"exec\",\"arg\":\"\"},{\"modmask\":65,\"key\":\"RETURN\",\"description\":\"浏览器\",\"dispatcher\":\"exec\",\"arg\":\"\"},{\"modmask\":64,\"key\":\"W\",\"description\":\"关闭窗口\",\"dispatcher\":\"killactive\",\"arg\":\"\"},{\"modmask\":64,\"key\":\"\",\"keycode\":10,\"description\":\"Switch to workspace 1\",\"dispatcher\":\"workspace\",\"arg\":\"1\"}]" ;; esac'
 stub omarchy-restart-hyprctl "echo reload >>$S/reloads"
 stub omarchy-notification-send "true"
 stub omarchy-launch-browser "echo \"\$1\" >$S/opened"
@@ -56,6 +66,19 @@ check "re-adding the same chord updates it, no duplicate" "(( \$(grep -c '^SUPER
 $H add "SUPER + ALT + Q" 'say "hi" \ back' 'notify-send "a\\b"' >/dev/null 2>&1
 check "quotes and backslashes stay valid Lua" "lua_ok && grep -q 'SUPER + ALT + Q' $LUA"
 
+echo "omarchy 4.6 chords & keycodes"
+$H add "SUPER SHIFT + RETURN" "火狐终端" "firefox" >"$T/o" 2>&1; rc=$?; export rc
+check "Omarchy 4.6 space-separated modifiers conflict detected" "(( rc != 0 )) && grep -q '已经用于「浏览器」' $T/o"
+$H add "SUPER SHIFT + RETURN" "火狐终端" "firefox" --force >"$T/o" 2>&1
+check "Omarchy 4.6 space-separated modifiers normalized in conf and Lua" "grep -q '^SUPER + SHIFT + RETURN | 火狐终端 | firefox$' $CONF && grep -q 'o.rebind(\"SUPER + SHIFT + RETURN\"' $LUA && lua_ok"
+$H remove "SUPER + SHIFT + RETURN" >/dev/null
+$H add "SUPER + comma" "逗号测试" "true" >/dev/null 2>&1
+check "comma keysym stays lowercase for xkbcommon" "grep -q 'o.rebind(\"SUPER + comma\"' $LUA && lua_ok"
+$H remove "SUPER + comma" >/dev/null
+$H add "SUPER + 1" "覆盖工作区1" "true" >"$T/o" 2>&1; rc=$?; export rc
+check "keycode-bound workspace 1 conflict detected" "(( rc != 0 )) && grep -q 'Switch to workspace 1' $T/o"
+check "free_keys excludes keycode-bound workspace 1" "$H free 'SUPER' 64 >$T/free46; ! grep -qx 1 $T/free46 && grep -qx 2 $T/free46"
+
 echo "bad input"
 $H add "SUPER + ALT" "x" "y" >/dev/null 2>&1; check "chord without a key refused" "! grep -q '^SUPER + ALT |' $CONF"
 $H add 'SUPER + $(rm)' "x" "y" >/dev/null 2>&1; check "shell characters in chord refused" "! grep -qF '\$(rm' $CONF"
@@ -80,10 +103,11 @@ M="$XDG_DATA_HOME/omarchy-hotkeys/manual-zh-CN.html"
 check "zh-CN manual written and opened" "[[ -f $M ]] && grep -q 'manual-zh-CN.html' $S/opened"
 check "Chinese title and placeholders all filled" "grep -q '<title>Omarchy 快捷键说明书</title>' $M && ! grep -qE '@[A-Z_]+@' $M"
 data() { sed -n 's#.*<script type=\"application/json\" id=\"data\">\(.*\)</script>.*#\1#p' "$1" | sed 's#<\\/#</#g'; }
-check "data block is valid JSON with 5 live hotkeys" "[[ \$(data $M | jq '.all | length') == 5 ]]"
-check "custom hotkeys in the manual, turned-off one marked" "data $M | jq -e '[.custom[] | select(.keys == \"SUPER + W\" and .off)] | length == 1' >/dev/null"
+check "data block is valid JSON with 6 live hotkeys" "[[ \$(data $M | jq '.all | length') == 6 ]]"
+check "custom hotkeys in the manual, turned-off one marked (with / chord match)" "data $M | jq -e '[.custom[] | select(.keys == \"SUPER + W\" and .off and .action == \"关闭窗口\")] | length == 1' >/dev/null"
 check "Chinese descriptions kept whole" "data $M | jq -e '[.all[] | select(.keys == \"SUPER + SPACE\" and .action == \"Omarchy 菜单\")] | length == 1' >/dev/null"
 check "official chapter in Chinese" "[[ \$(data $M | jq -r .official) == *平面* ]]"
+check "officialUrl uses locales.json site for zh-CN" "[[ \$(data $M | jq -r .officialUrl) == 'https://zh.omarchy.org/manual/' ]]"
 if command -v node >/dev/null || [[ -x /opt/node22/bin/node ]]; then
   N="$(command -v node || echo /opt/node22/bin/node)"
   sed -n '/^<script>$/,/^<\/script>$/p' "$M" | sed '1d;$d' >"$T/page.js"
@@ -94,6 +118,24 @@ check "English manual" "grep -q '<title>Omarchy Hotkeys</title>' $XDG_DATA_HOME/
 echo ja >"$S/lang"; $H manual --no-open >/dev/null
 J="$XDG_DATA_HOME/omarchy-hotkeys/manual-ja.html"
 check "Japanese: our words fall back to English, Omarchy's chapter is Japanese" "grep -q '<title>Omarchy Hotkeys</title>' $J && data $J | jq -r .official >$T/ja; grep -q 'ショートカット\|キー' $T/ja"
+echo zh-CN >"$S/lang"; rm -rf "$OMARCHY_PATH/manual"; $H manual --no-open >/dev/null
+check "Omarchy 4.6 without local manual keeps official=null and valid officialUrl" "data $M | jq -e '.official == null and .officialUrl == \"https://zh.omarchy.org/manual/\"' >/dev/null"
+if command -v node >/dev/null || [[ -x /opt/node22/bin/node ]]; then
+  N="$(command -v node || echo /opt/node22/bin/node)"
+  check "manual JS groups Omarchy 4.6 space-separated modifiers into planes" "$N -e '
+    const fs = require(\"fs\");
+    const html = fs.readFileSync(process.argv[1], \"utf8\");
+    const js = html.match(/<script>\\n([\\s\\S]*)\\n<\\/script>/)[1];
+    const dataText = html.match(/<script type=\"application\\/json\" id=\"data\">([\\s\\S]*?)<\\/script>/)[1];
+    const els = { data: { textContent: dataText } };
+    const makeEl = (id) => els[id] || (els[id] = { innerHTML: \"\", addEventListener: () => {} });
+    global.document = { getElementById: (id) => makeEl(id), querySelectorAll: () => [] };
+    eval(js);
+    if (!els.allBody.innerHTML.includes(\"Super + Shift：打开应用\")) throw new Error(\"missing superShift plane\");
+    if (!els.allBody.innerHTML.includes(\"<kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>Return</kbd>\")) throw new Error(\"bad kbd split\");
+    if (!els.officialBody.innerHTML.includes(\"https://zh.omarchy.org/manual/\")) throw new Error(\"missing officialUrl link\");
+  ' $M"
+fi
 echo zh-TW >"$S/lang"; $H list >/dev/null; $H remove "SUPER + ALT + Z" >"$T/o" 2>&1
 check "Traditional Chinese messages" "grep -q '你的自訂快捷鍵裡沒有' $T/o"
 

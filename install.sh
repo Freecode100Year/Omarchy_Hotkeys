@@ -15,6 +15,7 @@ APP_DIR="$HOME/.local/share/omarchy-hotkeys-app"
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+[[ -d ${OMARCHY_PATH:-/usr/share/omarchy}/bin ]] && PATH="$PATH:${OMARCHY_PATH:-/usr/share/omarchy}/bin"
 command -v omarchy-menu-keybindings >/dev/null || fail "this is not Omarchy (omarchy-menu-keybindings missing) · 这台电脑不是 Omarchy"
 for c in git jq; do command -v "$c" >/dev/null || fail "$c is required"; done
 

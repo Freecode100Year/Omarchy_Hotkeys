@@ -43,8 +43,25 @@ a{color:var(--accent)}ul,ol{padding-left:24px}
   var D = JSON.parse(document.getElementById("data").textContent);
   var T = D.text;
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"}[c]; }); }
+  function formatKeyToken(k) {
+    if (/^(XF86|code:|mouse:|mouse_)/i.test(k)) return k;
+    if (/^[A-Za-z]$/.test(k)) return k.toUpperCase();
+    return k.charAt(0).toUpperCase() + k.slice(1).toLowerCase();
+  }
+  function splitChord(chord) {
+    var parts = chord.trim().split(/\s*\+\s*/);
+    if (!parts.length) return [];
+    var key = parts.pop();
+    var mods = parts.join(" ").trim().split(/[\s+]+/).filter(Boolean).map(function (m) {
+      var u = m.toUpperCase();
+      return u === "CONTROL" ? "CTRL" : u;
+    });
+    return mods.concat([key]);
+  }
   function keys(chord) {
-    return chord.split(/\s*\+\s*/).map(function (k) { return "<kbd>" + esc(k.charAt(0) + k.slice(1).toLowerCase().replace(/^(.)/, function (m) { return m; })) + "</kbd>"; }).join(" + ");
+    return String(chord).split(/\s+\/\s+/).map(function (single) {
+      return splitChord(single).map(function (k) { return "<kbd>" + esc(formatKeyToken(k)) + "</kbd>"; }).join(" + ");
+    }).join(" / ");
   }
   function table(rows, extra) {
     if (!rows.length) return "";
@@ -61,7 +78,9 @@ a{color:var(--accent)}ul,ol{padding-left:24px}
     ["SUPER+CTRL+ALT", "plane.superCtrlAlt"], ["SUPER+ALT", "plane.superAlt"], ["SUPER+SHIFT+ALT", "plane.superShiftAlt"]];
   var order = ["SUPER", "CTRL", "SHIFT", "ALT"];
   function planeOf(chord) {
-    var mods = chord.toUpperCase().split(/\s*\+\s*/).slice(0, -1).map(function (m) { return m === "CONTROL" ? "CTRL" : m; });
+    var firstChord = String(chord).split(/\s+\/\s+/)[0];
+    var parts = splitChord(firstChord);
+    var mods = parts.slice(0, -1).map(function (m) { return m.toUpperCase(); });
     mods.sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); });
     var key = mods.join("+");
     if (key === "SUPER+CTRL+SHIFT+ALT") key = "SUPER+CTRL+ALT";
@@ -115,7 +134,16 @@ a{color:var(--accent)}ul,ol{padding-left:24px}
     }
     return h;
   }
-  document.getElementById("officialBody").innerHTML = D.official ? markdown(D.official) : "<p>" + esc(T.officialMissing) + "</p>";
+  var officialEl = document.getElementById("officialBody");
+  if (D.official) {
+    officialEl.innerHTML = markdown(D.official);
+  } else {
+    var missingHtml = "<p>" + esc(T.officialMissing) + "</p>";
+    if (D.officialUrl && /^https?:\/\//.test(D.officialUrl)) {
+      missingHtml += "<p><a href=\"" + esc(D.officialUrl) + "\">" + esc(T.officialOnline || D.officialUrl) + "</a></p>";
+    }
+    officialEl.innerHTML = missingHtml;
+  }
   // Search filters every table row on the page.
   document.getElementById("q").addEventListener("input", function () {
     var q = this.value.trim().toLowerCase();
