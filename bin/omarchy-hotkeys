@@ -20,7 +20,7 @@
 # a folder Omarchy loads after its own bindings, so no Omarchy or ~/.config/hypr file is edited.
 set -uo pipefail
 
-VERSION=1.5.0
+VERSION=1.5.1
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 APP_DIR="$(dirname "$(dirname "$SELF")")"
 CONFIG_DIR="$HOME/.config/omarchy-hotkeys"
@@ -92,26 +92,89 @@ canonical_key() {
     printf '%s' "${raw,,}"
   elif [[ ${raw^^} =~ ^XF86(.+)$ ]]; then
     printf 'XF86%s' "${raw:4}"
-  elif [[ ${raw,,} =~ ^(home|end|page_up|page_down|backspace)$ ]]; then
+  else
     case ${raw,,} in
       home) printf 'Home' ;;
       end) printf 'End' ;;
       page_up) printf 'Page_Up' ;;
       page_down) printf 'Page_Down' ;;
       backspace) printf 'BACKSPACE' ;;
+      alt_r) printf 'Alt_R' ;;
+      alt_l) printf 'Alt_L' ;;
+      control_r) printf 'Control_R' ;;
+      control_l) printf 'Control_L' ;;
+      super_r) printf 'Super_R' ;;
+      super_l) printf 'Super_L' ;;
+      shift_r) printf 'Shift_R' ;;
+      shift_l) printf 'Shift_L' ;;
+      iso_level3_shift) printf 'ISO_Level3_Shift' ;;
+      caps_lock) printf 'Caps_Lock' ;;
+      num_lock) printf 'Num_Lock' ;;
+      scroll_lock) printf 'Scroll_Lock' ;;
+      *) printf '%s' "${raw^^}" ;;
     esac
+  fi
+}
+
+# Map between standard evdev keycodes and keysyms (Omarchy 4.6 binds digits,
+# punctuation, and Quake console with code:NN, and Hyprland hl.unbind requires
+# the matching code: form to unbind them).
+key_to_code() {
+  case ${1^^} in
+    1) echo 10 ;; 2) echo 11 ;; 3) echo 12 ;; 4) echo 13 ;; 5) echo 14 ;;
+    6) echo 15 ;; 7) echo 16 ;; 8) echo 17 ;; 9) echo 18 ;; 0) echo 19 ;;
+    MINUS) echo 20 ;; EQUAL) echo 21 ;;
+    BRACKETLEFT) echo 34 ;; BRACKETRIGHT) echo 35 ;;
+    SEMICOLON) echo 47 ;; APOSTROPHE) echo 48 ;; GRAVE) echo 49 ;;
+    BACKSLASH) echo 51 ;; COMMA) echo 59 ;; PERIOD) echo 60 ;; SLASH) echo 61 ;;
+  esac
+}
+
+code_to_key() {
+  case ${1#code:} in
+    10) echo 1 ;; 11) echo 2 ;; 12) echo 3 ;; 13) echo 4 ;; 14) echo 5 ;;
+    15) echo 6 ;; 16) echo 7 ;; 17) echo 8 ;; 18) echo 9 ;; 19) echo 0 ;;
+    20) echo minus ;; 21) echo equal ;;
+    34) echo bracketleft ;; 35) echo bracketright ;;
+    47) echo semicolon ;; 48) echo apostrophe ;; 49) echo grave ;;
+    51) echo backslash ;; 59) echo comma ;; 60) echo period ;; 61) echo slash ;;
+  esac
+}
+
+alt_chord() {
+  local keys="$1" key="${1##* + }" alt=""
+  if [[ $key =~ ^code:[0-9]+$ ]]; then
+    alt="$(code_to_key "$key")"
   else
-    printf '%s' "${raw^^}"
+    local kc
+    kc="$(key_to_code "$key")"
+    [[ -n $kc ]] && alt="code:$kc"
+  fi
+  [[ -n $alt ]] || return 0
+  if [[ $keys == *" + "* ]]; then
+    printf '%s + %s' "${keys% + *}" "$alt"
+  else
+    printf '%s' "$alt"
   fi
 }
 
 # Normalize "super+alt + t" or Omarchy 4.6 "SUPER SHIFT + RETURN" -> "SUPER + SHIFT + RETURN".
 normalize_keys() {
   local raw="$1" part seg out=() key="" tokens=()
-  [[ $raw =~ ^[A-Za-z0-9_:+\ ]+$ ]] || return 1
   raw="${raw#"${raw%%[![:space:]]*}"}"
   raw="${raw%"${raw##*[![:space:]]}"}"
   [[ -n $raw ]] || return 1
+  # Map display aliases from omarchy-menu-keybindings --print back to Hyprland keys.
+  if [[ $raw == "~" ]]; then
+    raw="code:49"
+  elif [[ $raw =~ ^(.+\+[[:space:]]*)~$ ]]; then
+    raw="${BASH_REMATCH[1]}code:49"
+  elif [[ ${raw^^} =~ ^(.*\+[[:space:]]*)?(LEFT|RIGHT|MIDDLE)[[:space:]]+MOUSE[[:space:]]+BUTTON$ ]]; then
+    local prefix="${BASH_REMATCH[1]}" code=272
+    case ${BASH_REMATCH[2]} in RIGHT) code=273 ;; MIDDLE) code=274 ;; esac
+    raw="${prefix}mouse:${code}"
+  fi
+  [[ $raw =~ ^[A-Za-z0-9_:+\ ]+$ ]] || return 1
   IFS='+' read -r -a parts <<<"$raw"
   for part in "${parts[@]}"; do
     for seg in $part; do
@@ -149,21 +212,22 @@ modmask_of() {
 
 # What a chord currently does on this desktop (from Hyprland), or nothing.
 current_action() {
-  local keys="$1" mask key kc=0
+  local keys="$1" mask key kc=0 alt_k=""
   have hyprctl || return 0
   mask="$(modmask_of "$keys")"
   key="${keys##* + }"
   if [[ $key =~ ^code:([0-9]+)$ ]]; then
     kc="${BASH_REMATCH[1]}"
+    alt_k="$(code_to_key "$key")"
   else
-    case ${key^^} in
-      1) kc=10 ;; 2) kc=11 ;; 3) kc=12 ;; 4) kc=13 ;; 5) kc=14 ;;
-      6) kc=15 ;; 7) kc=16 ;; 8) kc=17 ;; 9) kc=18 ;; 0) kc=19 ;;
-      MINUS) kc=20 ;; EQUAL) kc=21 ;; GRAVE) kc=49 ;;
-    esac
+    kc="$(key_to_code "$key")"
+    kc="${kc:-0}"
   fi
-  hyprctl binds -j 2>/dev/null | jq -r --argjson m "$mask" --arg k "$key" --argjson kc "$kc" '
-    [.[] | select(.modmask == $m and (((.key // "") | ascii_upcase) == ($k | ascii_upcase) or ($kc > 0 and (.keycode // 0) == $kc)))]
+  hyprctl binds -j 2>/dev/null | jq -r --argjson m "$mask" --arg k "$key" --arg ak "$alt_k" --argjson kc "$kc" '
+    [.[] | select((.submap // "") == "" and .modmask == $m and (
+      ((.key // "") | ascii_upcase) == ($k | ascii_upcase)
+      or ($ak != "" and ((.key // "") | ascii_upcase) == ($ak | ascii_upcase))
+      or ($kc > 0 and (.keycode // 0) == $kc)))]
     | first | if . then (.description // "") as $d | if $d != "" then $d else ((.dispatcher // "") + " " + (.arg // "")) end else empty end' 2>/dev/null
 }
 
@@ -224,9 +288,13 @@ cmd_apply() {
     while IFS=$'\t' read -r keys desc cmd; do
       keys="$(normalize_keys "$keys")" || continue
       [[ $desc$cmd =~ [[:cntrl:]] ]] && continue
+      local alt
+      alt="$(alt_chord "$keys")"
       if [[ $cmd == disable ]]; then
         echo "hl.unbind($(lua_str "$keys"))"
+        [[ -n $alt ]] && echo "hl.unbind($(lua_str "$alt"))"
       else
+        [[ -n $alt ]] && echo "hl.unbind($(lua_str "$alt"))"
         echo "o.rebind($(lua_str "$keys"), $(lua_str "$desc"), $(lua_str "$cmd"))"
       fi
       n=$((n + 1))
@@ -355,10 +423,15 @@ cmd_manual() {
   custom="$(jq --argjson all "$all" '
     def norm:
       ascii_upcase | gsub("^\\s+|\\s+$"; "")
+      | gsub("~"; "CODE:49")
+      | gsub("LEFT MOUSE BUTTON"; "MOUSE:272")
+      | gsub("RIGHT MOUSE BUTTON"; "MOUSE:273")
+      | gsub("MIDDLE MOUSE BUTTON"; "MOUSE:274")
       | split("+") | map(gsub("^\\s+|\\s+$"; "") | split(" ") | map(select(length > 0))) | add
       | if length == 0 then "" else
           (.[:-1] | map(if . == "CONTROL" then "CTRL" else . end)) as $mods
-          | (.[-1]) as $k
+          | (.[-1]) as $rawk
+          | ({"CODE:10":"1","CODE:11":"2","CODE:12":"3","CODE:13":"4","CODE:14":"5","CODE:15":"6","CODE:16":"7","CODE:17":"8","CODE:18":"9","CODE:19":"0","CODE:20":"MINUS","CODE:21":"EQUAL","CODE:34":"BRACKETLEFT","CODE:35":"BRACKETRIGHT","CODE:47":"SEMICOLON","CODE:48":"APOSTROPHE","CODE:49":"GRAVE","CODE:51":"BACKSLASH","CODE:59":"COMMA","CODE:60":"PERIOD","CODE:61":"SLASH"}[$rawk] // $rawk) as $k
           | (["SUPER","CTRL","SHIFT","ALT"] | map(select(. as $m | $mods | index($m)))) + [$k]
           | join(" + ")
         end;
@@ -484,14 +557,18 @@ PLANES=("SUPER + SHIFT:65:plane.superShift" "SUPER + CTRL + ALT:76:plane.superCt
 
 # Keys nobody uses yet with these modifiers (Hyprland's binds plus your own file).
 free_keys() {
-  local mods="$1" mask="$2" used k d c
+  local mods="$1" mask="$2" used k d c tail
   used="$( (hyprctl binds -j 2>/dev/null || echo '[]') | jq -r --argjson m "$mask" '
-    {"10":"1","11":"2","12":"3","13":"4","14":"5","15":"6","16":"7","17":"8","18":"9","19":"0","20":"MINUS","21":"EQUAL","49":"GRAVE"} as $kc
-    | .[] | select(.modmask == $m)
+    {"10":"1","11":"2","12":"3","13":"4","14":"5","15":"6","16":"7","17":"8","18":"9","19":"0","20":"MINUS","21":"EQUAL","34":"BRACKETLEFT","35":"BRACKETRIGHT","47":"SEMICOLON","48":"APOSTROPHE","49":"GRAVE","51":"BACKSLASH","59":"COMMA","60":"PERIOD","61":"SLASH"} as $kc
+    | .[] | select((.submap // "") == "" and .modmask == $m)
     | (if (.key // "") != "" then (.key | ascii_upcase) else ($kc[(.keycode // 0 | tostring)] // empty) end)')"
   while IFS=$'\t' read -r k d c; do
     k="$(normalize_keys "$k" 2>/dev/null)" || continue
-    [[ ${k% + *} == "$mods" ]] && used+=$'\n'"${k##* + }"
+    if [[ ${k% + *} == "$mods" ]]; then
+      tail="${k##* + }"
+      [[ $tail =~ ^code:[0-9]+$ ]] && tail="$(code_to_key "$tail")"
+      [[ -n $tail ]] && used+=$'\n'"${tail^^}"
+    fi
   done < <(entries)
   for k in {A..Z} {1..9} 0 F{1..12}; do
     grep -qxF "$k" <<<"$used" || printf '%s\n' "$k"
@@ -558,12 +635,22 @@ hl.define_submap("$RECORD_SUBMAP", "reset", function()
     "F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12",
     "Return","space","Tab","BackSpace","Delete","Insert","Home","End","Page_Up","Page_Down","Left","Right","Up","Down","Print",
     "minus","equal","comma","period","slash","semicolon","apostrophe","bracketleft","bracketright","backslash","grave" }
+  local shift_punct = {
+    minus = 20, equal = 21, bracketleft = 34, bracketright = 35,
+    semicolon = 47, apostrophe = 48, grave = 49, backslash = 51,
+    comma = 59, period = 60, slash = 61,
+  }
   for m = 1, 15 do
     local p = {}
     for i = 1, 4 do if (m >> (i - 1)) & 1 == 1 then p[#p + 1] = mods[i] end end
     local pre = table.concat(p, " + ") .. " + "
     local shift = (m >> 3) & 1 == 1
-    for _, k in ipairs(keys) do hl.bind(pre .. k, cap(pre .. k)) end
+    for _, k in ipairs(keys) do
+      hl.bind(pre .. k, cap(pre .. k))
+      if shift and shift_punct[k] then
+        hl.bind(pre .. "code:" .. shift_punct[k], cap(pre .. k))
+      end
+    end
     -- Digits by keycode under Shift (Shift+1 is "!" otherwise), by name without.
     for d = 0, 9 do
       local name = shift and ("code:" .. (d == 0 and 19 or 9 + d)) or tostring(d)
@@ -741,8 +828,6 @@ cmd_menu() {
         else
           chord="$chords"
         fi
-        # Map display aliases used by omarchy-menu-keybindings --print back to Hyprland keys.
-        if [[ $chord == *" + ~" ]]; then chord="${chord% + \~} + code:49"; fi
         cmd_disable "$chord" || true
         ;;
       "$(t menuList)") cmd_list; gum input --placeholder "↵" >/dev/null || true ;;

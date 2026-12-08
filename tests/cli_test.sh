@@ -29,8 +29,8 @@ echo zh-CN >"$S/lang"
 
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"$T/bin/$1"; chmod +x "$T/bin/$1"; }
 stub omarchy-language "case \${1:-} in locale) echo C ;; *) cat $S/lang ;; esac"
-stub omarchy-menu-keybindings 'printf "%s\n" "SUPER + SPACE        → Omarchy 菜单" "SUPER SHIFT + RETURN → 浏览器" "SUPER SHIFT + B      → 浏览器" "SUPER CTRL + A       → 音频" "SUPER CTRL ALT + T   → 显示时间" "SUPER + W / SUPER + Q → 关闭窗口"'
-stub hyprctl 'case $1 in eval) echo "$2" >"'"$S"'/eval.lua"; [[ -f "'"$S"'/rec-ok" ]] || { echo "no lua"; exit 1; } ;; dispatch) echo "$2" >>"'"$S"'/dispatch.log" ;; binds) echo "[{\"modmask\":65,\"key\":\"B\",\"description\":\"浏览器\",\"dispatcher\":\"exec\",\"arg\":\"\"},{\"modmask\":65,\"key\":\"RETURN\",\"description\":\"浏览器\",\"dispatcher\":\"exec\",\"arg\":\"\"},{\"modmask\":64,\"key\":\"W\",\"description\":\"关闭窗口\",\"dispatcher\":\"killactive\",\"arg\":\"\"},{\"modmask\":64,\"key\":\"\",\"keycode\":10,\"description\":\"Switch to workspace 1\",\"dispatcher\":\"workspace\",\"arg\":\"1\"}]" ;; esac'
+stub omarchy-menu-keybindings 'printf "%s\n" "SUPER + SPACE        → Omarchy 菜单" "SUPER SHIFT + RETURN → 浏览器" "SUPER SHIFT + B      → 浏览器" "SUPER CTRL + A       → 音频" "SUPER CTRL ALT + T   → 显示时间" "SUPER + W / SUPER + Q → 关闭窗口" "SUPER + ~            → 切换 Quake 控制台" "SUPER + LEFT MOUSE BUTTON → 移动窗口" "SUPER ALT + BRACKETLEFT → 缩小摄像头浮层" "ALT + Alt_R          → 开始听写"'
+stub hyprctl 'case $1 in eval) echo "$2" >"'"$S"'/eval.lua"; [[ -f "'"$S"'/rec-ok" ]] || { echo "no lua"; exit 1; } ;; dispatch) echo "$2" >>"'"$S"'/dispatch.log" ;; binds) echo "[{\"modmask\":65,\"key\":\"B\",\"description\":\"浏览器\",\"dispatcher\":\"exec\",\"arg\":\"\"},{\"modmask\":65,\"key\":\"RETURN\",\"description\":\"浏览器\",\"dispatcher\":\"exec\",\"arg\":\"\"},{\"modmask\":64,\"key\":\"W\",\"description\":\"关闭窗口\",\"dispatcher\":\"killactive\",\"arg\":\"\"},{\"modmask\":64,\"key\":\"\",\"keycode\":10,\"description\":\"Switch to workspace 1\",\"dispatcher\":\"workspace\",\"arg\":\"1\"},{\"modmask\":64,\"key\":\"\",\"keycode\":49,\"description\":\"Toggle Quake console\",\"dispatcher\":\"togglespecialworkspace\",\"arg\":\"qconsole\"},{\"modmask\":72,\"key\":\"\",\"keycode\":34,\"description\":\"Make webcam overlay smaller\",\"dispatcher\":\"exec\",\"arg\":\"\"}]" ;; esac'
 stub omarchy-restart-hyprctl "echo reload >>$S/reloads"
 stub omarchy-notification-send "true"
 stub omarchy-launch-browser "echo \"\$1\" >$S/opened"
@@ -77,6 +77,18 @@ check "comma keysym stays lowercase for xkbcommon" "grep -q 'o.rebind(\"SUPER + 
 $H remove "SUPER + comma" >/dev/null
 $H add "SUPER + 1" "覆盖工作区1" "true" >"$T/o" 2>&1; rc=$?; export rc
 check "keycode-bound workspace 1 conflict detected" "(( rc != 0 )) && grep -q 'Switch to workspace 1' $T/o"
+$H add "SUPER + 1" "覆盖工作区1" "true" --force >/dev/null 2>&1
+check "replacing workspace 1 also unbinds code:10" "grep -q 'hl.unbind(\"SUPER + code:10\")' $LUA && grep -q 'o.rebind(\"SUPER + 1\"' $LUA && lua_ok"
+$H remove "SUPER + 1" >/dev/null
+$H add "SUPER + ALT + bracketleft" "覆盖摄像头缩小" "true" >"$T/o" 2>&1; rc=$?; export rc
+check "keycode-bound bracketleft (code:34) conflict detected" "(( rc != 0 )) && grep -q 'Make webcam overlay smaller' $T/o"
+$H disable "SUPER + ~" >/dev/null 2>&1
+check "tilde alias normalizes to code:49 and unbinds both code:49 and grave" "grep -q '^SUPER + code:49 | disable$' $CONF && grep -q 'hl.unbind(\"SUPER + code:49\")' $LUA && grep -q 'hl.unbind(\"SUPER + grave\")' $LUA && lua_ok"
+$H disable "SUPER + LEFT MOUSE BUTTON" >/dev/null 2>&1
+check "mouse button display alias normalizes to mouse:272" "grep -q '^SUPER + mouse:272 | disable$' $CONF && grep -q 'hl.unbind(\"SUPER + mouse:272\")' $LUA && lua_ok"
+$H disable "ALT + Alt_R" >/dev/null 2>&1
+check "Alt_R case preserved for xkbcommon" "grep -q '^ALT + Alt_R | disable$' $CONF && grep -q 'hl.unbind(\"ALT + Alt_R\")' $LUA && lua_ok"
+$H remove "ALT + Alt_R" >/dev/null
 check "free_keys excludes keycode-bound workspace 1" "$H free 'SUPER' 64 >$T/free46; ! grep -qx 1 $T/free46 && grep -qx 2 $T/free46"
 
 echo "bad input"
@@ -103,8 +115,10 @@ M="$XDG_DATA_HOME/omarchy-hotkeys/manual-zh-CN.html"
 check "zh-CN manual written and opened" "[[ -f $M ]] && grep -q 'manual-zh-CN.html' $S/opened"
 check "Chinese title and placeholders all filled" "grep -q '<title>Omarchy 快捷键说明书</title>' $M && ! grep -qE '@[A-Z_]+@' $M"
 data() { sed -n 's#.*<script type=\"application/json\" id=\"data\">\(.*\)</script>.*#\1#p' "$1" | sed 's#<\\/#</#g'; }
-check "data block is valid JSON with 6 live hotkeys" "[[ \$(data $M | jq '.all | length') == 6 ]]"
+check "data block is valid JSON with 10 live hotkeys" "[[ \$(data $M | jq '.all | length') == 10 ]]"
 check "custom hotkeys in the manual, turned-off one marked (with / chord match)" "data $M | jq -e '[.custom[] | select(.keys == \"SUPER + W\" and .off and .action == \"关闭窗口\")] | length == 1' >/dev/null"
+check "disabled code:49 and mouse:272 match ~ and LEFT MOUSE BUTTON in manual" "data $M | jq -e '([.custom[] | select(.keys == \"SUPER + code:49\" and .off and .action == \"切换 Quake 控制台\")] | length == 1) and ([.custom[] | select(.keys == \"SUPER + mouse:272\" and .off and .action == \"移动窗口\")] | length == 1)' >/dev/null"
+$H remove "SUPER + code:49" >/dev/null; $H remove "SUPER + mouse:272" >/dev/null
 check "Chinese descriptions kept whole" "data $M | jq -e '[.all[] | select(.keys == \"SUPER + SPACE\" and .action == \"Omarchy 菜单\")] | length == 1' >/dev/null"
 check "official chapter in Chinese" "[[ \$(data $M | jq -r .official) == *平面* ]]"
 check "officialUrl uses locales.json site for zh-CN" "[[ \$(data $M | jq -r .officialUrl) == 'https://zh.omarchy.org/manual/' ]]"
@@ -133,6 +147,7 @@ if command -v node >/dev/null || [[ -x /opt/node22/bin/node ]]; then
     eval(js);
     if (!els.allBody.innerHTML.includes(\"Super + Shift：打开应用\")) throw new Error(\"missing superShift plane\");
     if (!els.allBody.innerHTML.includes(\"<kbd>Super</kbd> + <kbd>Shift</kbd> + <kbd>Return</kbd>\")) throw new Error(\"bad kbd split\");
+    if (!els.allBody.innerHTML.includes(\"<kbd>Alt</kbd> + <kbd>Alt_R</kbd>\")) throw new Error(\"Alt_R casing lost\");
     if (!els.officialBody.innerHTML.includes(\"https://zh.omarchy.org/manual/\")) throw new Error(\"missing officialUrl link\");
   ' $M"
 fi
@@ -238,7 +253,7 @@ printf '%s\n' "打开一个网页" "example.com" "保存" >"$S/gum"
 $H wizard >"$T/o" 2>&1; wait
 check "pressing SUPER + F1 records it and Save stores it" "grep -q \"^SUPER + F1 | example.com | omarchy-launch-webapp 'https://example.com'\$\" $CONF && grep -q '你按的是：SUPER + F1' $T/o"
 check "recording mode is left and Hyprland reloaded" "grep -q 'hl.dsp.submap(\"reset\")' $S/dispatch.log"
-check "recording Lua is valid and enters the submap" "! command -v luac5.4 >/dev/null || luac5.4 -p $S/eval.lua && grep -q 'hl.dispatch(hl.dsp.submap(\"omarchy-hotkeys-record\"))' $S/eval.lua"
+check "recording Lua is valid and enters the submap" "! command -v luac5.4 >/dev/null || luac5.4 -p $S/eval.lua && grep -q 'hl.dispatch(hl.dsp.submap(\"omarchy-hotkeys-record\"))' $S/eval.lua && grep -q 'code:\" .. shift_punct' $S/eval.lua"
 (sleep 1; $H captured "SUPER + SHIFT + B") &
 printf '%s\n' "打开一个网页" "example.org" "取消" >"$S/gum"
 $H wizard >"$T/o" 2>&1; wait
