@@ -20,7 +20,7 @@
 # a folder Omarchy loads after its own bindings, so no Omarchy or ~/.config/hypr file is edited.
 set -uo pipefail
 
-VERSION=1.5.1
+VERSION=1.5.2
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 APP_DIR="$(dirname "$(dirname "$SELF")")"
 CONFIG_DIR="$HOME/.config/omarchy-hotkeys"
@@ -210,8 +210,8 @@ modmask_of() {
   echo $m
 }
 
-# What a chord currently does on this desktop (from Hyprland), or nothing.
-current_action() {
+# What a chord currently does in Hyprland, or nothing.
+hypr_action() {
   local keys="$1" mask key kc=0 alt_k=""
   have hyprctl || return 0
   mask="$(modmask_of "$keys")"
@@ -229,6 +229,30 @@ current_action() {
       or ($ak != "" and ((.key // "") | ascii_upcase) == ($ak | ascii_upcase))
       or ($kc > 0 and (.keycode // 0) == $kc)))]
     | first | if . then (.description // "") as $d | if $d != "" then $d else ((.dispatcher // "") + " " + (.arg // "")) end else empty end' 2>/dev/null
+}
+
+# What Omarchy's hotkey menu says a chord does, or nothing. It also lists shortcuts
+# Hyprland does not hold, such as the web apps' Copy URL (SHIFT ALT + L) and
+# Download Video (SHIFT ALT + D), which the browser handles itself.
+menu_action() {
+  local keys="$1" line chord a
+  have omarchy-menu-keybindings || return 0
+  while IFS= read -r line; do
+    [[ $line == *" → "* ]] || continue
+    chord="${line%% → *}"
+    chord="${chord%"${chord##*[![:space:]]}"}"
+    while IFS= read -r a; do
+      [[ $(normalize_keys "$a" 2>/dev/null) == "$keys" ]] && { printf '%s' "${line#* → }"; return 0; }
+    done <<<"${chord// \/ /$'\n'}"
+  done < <(omarchy-menu-keybindings --print 2>/dev/null)
+}
+
+# What a chord currently does on this desktop: Hyprland first, then Omarchy's menu.
+current_action() {
+  local now
+  now="$(hypr_action "$1")"
+  [[ -n $now ]] || now="$(menu_action "$1")"
+  printf '%s' "$now"
 }
 
 # --------------------------------------------------------------- settings --
@@ -362,6 +386,12 @@ cmd_add() {
 cmd_disable() {
   local keys
   keys="$(normalize_keys "${1:-}")" || die "$(t badKeys "${1:-}")"
+  # A shortcut an app handles itself (not Hyprland) cannot be turned off from here.
+  local app
+  if [[ -z $(hypr_action "$keys") ]]; then
+    app="$(menu_action "$keys")"
+    [[ -n $app ]] && die "$(t appOwned "$keys" "$app")"
+  fi
   ensure_config
   remove_line "$keys"
   printf '%s | disable\n' "$keys" >>"$CONFIG"
@@ -483,7 +513,7 @@ cmd_manual() {
 
 # ------------------------------------------------------------------ doctor --
 # What Hyprland has bound for a chord right now: "description" (or dispatcher) or nothing.
-bound_now() { current_action "$1"; }
+bound_now() { hypr_action "$1"; }
 
 cmd_doctor() {
   local ok="✓" no="✗" k d c v errs

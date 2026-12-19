@@ -26,6 +26,7 @@
  "disabled": "已關閉預設快捷鍵 %1",
  "restored": "快捷鍵 %1 已恢復為 Omarchy 預設",
  "notFound": "你的自訂快捷鍵裡沒有 %1",
+ "appOwned": "%1（%2）由應用程式自己處理，不是 Hyprland 的快捷鍵，這裡關不掉。",
  "conflict": "%1 已經用於「%2」。要取代請加 --force。",
  "badKeys": "快捷鍵格式不對：%1（例如 SUPER + ALT + T）",
  "badText": "說明不能為空，也不能包含 | 或換行",

@@ -26,6 +26,7 @@
  "disabled": "Default shortcut %1 turned off",
  "restored": "Shortcut %1 is back to Omarchy's default",
  "notFound": "%1 is not in your custom shortcuts",
+ "appOwned": "%1 (%2) is handled by the app itself, not by Hyprland, so it cannot be turned off here.",
  "conflict": "%1 is already used for \"%2\". Use --force to replace it.",
  "badKeys": "Not a valid shortcut: %1 (example: SUPER + ALT + T)",
  "badText": "The description cannot be empty or contain | or line breaks",

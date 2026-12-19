@@ -85,6 +85,7 @@ omarchy-hotkeys test "SUPER + ALT + T"                   # 直接运行这个快
 
 - 想按 Omarchy 的规矩选快捷键：系统功能用 `Super + 键`，打开应用用 `Super + Shift + 键`，面板用 `Super + Ctrl + 键`，快捷操作用 `Super + Ctrl + Alt + 键`；说明书里的官方说明有详细解释。
 - 添加时如果这个组合已经有用途，会告诉你原来是做什么的，确认后才替换。
+- 网页应用里的「复制网址」（`Shift + Alt + L`）和「下载视频」（`Shift + Alt + D`）由浏览器自己处理，不是 Hyprland 的快捷键：添加时同样会提醒这个组合已经有用途，但不能在这里关闭。
 - 开发：`bash tests/cli_test.sh`（用模拟的 Omarchy 环境测试全部功能和三种语言）。
 
 MIT 许可证。
@@ -103,3 +104,5 @@ omarchy-hotkeys manual | menu | add "<keys>" "<label>" "<command>" [--force] | d
 When adding a hotkey that opens a web page, paste the address with `Super + V`; an address already on the clipboard is filled in for you. "Open a terminal and run a command" opens Omarchy's default terminal (or Foot, Alacritty, kitty or Ghostty if installed) and runs the command in a login shell that stays open afterwards — e.g. `Super + F5` → Foot running `agy --dangerously-skip-permissions`.
 
 Custom hotkeys live in `~/.config/omarchy-hotkeys/hotkeys.conf` and are applied through Omarchy's toggles folder, so no Omarchy or `~/.config/hypr` file is edited.
+
+The web apps' Copy URL (`Shift + Alt + L`) and Download Video (`Shift + Alt + D`) are handled by the browser, not Hyprland: adding a hotkey on them warns that they are taken, and they cannot be turned off here.
