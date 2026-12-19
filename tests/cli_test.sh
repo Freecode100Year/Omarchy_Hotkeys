@@ -42,7 +42,9 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 H="$HOME/.local/bin/omarchy-hotkeys"
 LUA="$XDG_STATE_HOME/omarchy/toggles/hypr/zz-omarchy-hotkeys.lua"
 CONF="$HOME/.config/omarchy-hotkeys/hotkeys.conf"
-lua_ok() { ! command -v luac5.4 >/dev/null || luac5.4 -p "$LUA"; }
+# Debian/Ubuntu ship luac5.4, Arch ships plain luac. With neither, Lua checks are skipped.
+LUAC="$(command -v luac5.4 || command -v luac || true)"
+lua_ok() { [[ -z $LUAC ]] || "$LUAC" -p "$LUA"; }
 
 echo "install"
 bash "$ROOT/install.sh" >"$T/install.log" 2>&1 || { bad "install failed"; cat "$T/install.log"; }
@@ -253,7 +255,7 @@ printf '%s\n' "打开一个网页" "example.com" "保存" >"$S/gum"
 $H wizard >"$T/o" 2>&1; wait
 check "pressing SUPER + F1 records it and Save stores it" "grep -q \"^SUPER + F1 | example.com | omarchy-launch-webapp 'https://example.com'\$\" $CONF && grep -q '你按的是：SUPER + F1' $T/o"
 check "recording mode is left and Hyprland reloaded" "grep -q 'hl.dsp.submap(\"reset\")' $S/dispatch.log"
-check "recording Lua is valid and enters the submap" "! command -v luac5.4 >/dev/null || luac5.4 -p $S/eval.lua && grep -q 'hl.dispatch(hl.dsp.submap(\"omarchy-hotkeys-record\"))' $S/eval.lua && grep -q 'code:\" .. shift_punct' $S/eval.lua"
+check "recording Lua is valid and enters the submap" "{ [[ -z \$LUAC ]] || \"\$LUAC\" -p $S/eval.lua; } && grep -q 'hl.dispatch(hl.dsp.submap(\"omarchy-hotkeys-record\"))' $S/eval.lua && grep -q 'code:\" .. shift_punct' $S/eval.lua"
 (sleep 1; $H captured "SUPER + SHIFT + B") &
 printf '%s\n' "打开一个网页" "example.org" "取消" >"$S/gum"
 $H wizard >"$T/o" 2>&1; wait
